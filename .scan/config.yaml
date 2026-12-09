@@ -1,0 +1,110 @@
+# .scan/config.yaml -- CVE scanning config for mariadb-corporation/skysql-mcp
+#
+# SINGLE source of CVE-scanning config for THIS repo. Read by BOTH the onboarding
+# seed job (mariadb-cloud-scans/onboard-seed-job) AND Pipelines A (code-scans) and
+# B (image-scans). See cloud-devops-jenkins docs/cve-scanning/{HANDOFF,ARCHITECTURE}.md.
+#
+# ASCII ONLY (agents run POSIX/US-ASCII; UTF-8 throws MalformedInputException).
+# Use '->' never unicode arrows.
+
+# --- identity -------------------------------------------------------------------
+project: mariadb-cloud-scans        # platform/project root folder (Jenkins)
+slug:    skysql-mcp                 # repo slug (subfolder + multibranch children)
+engagement_prefix: mariadb:skysql   # legacy-compatible DT/DD engagement prefix
+
+# --- branches -------------------------------------------------------------------
+branches:
+  cve_fix_pattern: '^fix/CVEMDBC-.*$'   # Pipeline A PR gate (matched on CHANGE_BRANCH)
+  integration:     main                 # integration branch: nightly scan + baseline
+  nightly:         'H 2 * * *'          # cron for the integration-branch nightly A run
+
+# --- scan modes (per-stage on/off) ----------------------------------------------
+# The ticket (GG-50810) says the repo has no CI and no image. It now has one workflow,
+# deploy-cloudrun.yml, which on every push to main builds the Dockerfile and pushes the image
+# to GAR as :latest and :<git sha>, then deploys it to Cloud Run. So there IS an image
+# deliverable, scanned from GAR (see images: below).
+scans:
+  sca_source:          false    # Pipeline A source SCA (040) -- STILL A STUB (ticket 09)
+  sast:                true     # Pipeline A SAST (060/080/090) -- enables the sast: tools below
+  trigger_image_build: false    # Pipeline A -> hand image set to Pipeline B
+  discover:            false    # one Dockerfile, one image, no drift to look for
+  sca_image:           true     # Pipeline B pull + syft -> Dependency-Track / DefectDojo
+
+# --- SAST tools (Pipeline A) ----------------------------------------------------
+# PYTHON project (FastMCP server, Python 3.13 in the Dockerfile): three small files in
+# src/mcp-server/ (~810 lines), no tests directory. Plus a Dockerfile and a few shell /
+# batch launcher scripts (launch.sh, install.sh, build.sh, launch.bat) that no tool here
+# analyses. bandit = Python-specific CWE checks; semgrep p/python = broader ruleset: two
+# tools over the same path -> two Tests under the one engagement.
+# NB: this server authenticates against the SkySQL API and takes tokens from the
+# environment; the repo has no tests or CI gate, so this nightly scan is the only automated
+# check on the code.
+sast:
+  - id: bandit
+    tool: bandit                # DefectDojo "Bandit Scan"
+    paths: [src/mcp-server]
+    scan: true
+    submit: true
+    fail_on_findings: false
+  - id: semgrep-python
+    tool: semgrep               # DefectDojo "Semgrep JSON Report"
+    stack: python               # semgrep has no default stack -- set explicitly
+    config: p/python            # explicit ruleset, never 'auto'
+    paths: [src/mcp-server]
+    scan: true
+    submit: true
+    fail_on_findings: false
+  - id: semgrep-ci
+    tool: semgrep               # Dockerfile + GitHub workflow
+    stack: ci
+    config: [p/dockerfile, p/ci]
+    scan: true
+    submit: true
+    fail_on_findings: false
+  - id: hadolint
+    tool: hadolint              # Dockerfile lint (root Dockerfile, two-stage python:3.13-slim)
+    scan: true
+    submit: true
+    fail_on_findings: false
+
+# --- images & tag / naming convention -------------------------------------------
+# deploy-cloudrun.yml pushes <GAR_REGISTRY>/<GAR_PROJECT_ID, default skysql-registry>/skysql/
+# skysql-mcp-server with tags :latest and :<git sha>. Checked 2026-12-09: GAR
+# us-central1-docker.pkg.dev/skysql-registry/skysql/skysql-mcp-server exists and has :latest
+# (pushed 2026-08-27, the date of the last push to main).
+images:
+  predefined:
+    - registry: us-central1-docker.pkg.dev
+      repository: skysql-registry/skysql/skysql-mcp-server
+      tag: latest
+
+  first_party:
+    - '^docker\.io/skysql/'
+    - '^skysql/'
+    - '.*-docker\.pkg\.dev/skysql-registry/skysql/'
+
+  pull: latest                    # 'latest' | 'branch' | 'pr' (overridden by per-image tag)
+  latest_tag: latest
+  tag_pattern_branch: 'dev-${BRANCH_SLUG}'
+  tag_pattern_pr:     'pr-${CHANGE_ID}'
+
+# --- image scanners -------------------------------------------------------------
+scan_images:
+  - tool: syft
+    scan: true
+    submit: true
+
+# --- upstream image handoff -----------------------------------------------------
+upstream:
+  mode: latest
+
+# --- submission targets ---------------------------------------------------------
+submit:
+  defectdojo:
+    product_id: 9                 # "MariaDB Cloud images"
+  jira:
+    enabled:         true
+    project_key:     CVEMDBC
+    epic_issue_type: Epic
+    push_all_issues: true
+    instance_id:     2
