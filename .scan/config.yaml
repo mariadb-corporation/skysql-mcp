@@ -108,3 +108,4 @@ submit:
     epic_issue_type: Epic
     push_all_issues: true
     instance_id:     2
+    assignee:        vijay.mullangi@mariadb.com
