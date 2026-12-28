@@ -1,5 +1,5 @@
 # Stage 1: Build dependencies
-FROM python:3.13-slim-bookworm as builder
+FROM python:3.15-slim-bookworm as builder
 
 # Set working directory
 WORKDIR /build
@@ -25,7 +25,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Stage 2: Runtime
-FROM python:3.13-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 # Set working directory
 WORKDIR /app
